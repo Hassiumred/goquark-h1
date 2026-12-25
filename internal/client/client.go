@@ -61,7 +61,7 @@ func New(cfg *config.Config) *Client {
 		cfg: cfg,
 		api: NewSessionHTTP(60 * time.Second),
 		dl: &http.Client{Transport: &limitedTransport{
-			base: NewBrowserTransport(), slots: downloadSlots,
+			base: newBrowserTransport(true), slots: downloadSlots,
 		}},
 	}
 }

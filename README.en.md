@@ -1,6 +1,38 @@
-# GoQuark
+# GoQuark H1
 
 [中文](README.md) · English
+
+**Unofficial experimental fork** modified by Hassiumred on 2026-12-25 from [ButterFuture/GoQuark v1.4.1](https://github.com/ButterFuture/GoQuark/tree/4f0ca9b5627e9d96390b59fbbc905454076407f7). Licensed under [AGPL-3.0](LICENSE). Original copyright and third-party notices are retained. Not endorsed by Quark. No warranty. Obtain any necessary authorization and comply with the platform terms. See the [disclaimer](docs/DISCLAIMER.md).
+
+## Why change only the download transport?
+
+**Twelve concurrent ranges do not imply twelve active TCP connections.** Upstream's `concurrency` setting controls how many parts can be processed at once. When the server negotiates HTTP/2, several requests to that server can share a TCP connection. This saves handshakes, but a lost packet can delay multiple ranges while TCP waits for retransmission. Scheduling more parts may not improve throughput in that situation.
+
+This fork asks whether independent connections help on high-latency paths where a single connection underuses the available bandwidth, without changing the number of workers. Only file downloads use HTTP/1.1 exclusively. In this client, each HTTP/1.1 connection handles one request at a time and can be reused for a later range. Login and API requests retain upstream protocol negotiation. Certificate verification, membership handling, range scheduling and the process-wide limit of 12 in-flight download requests are unchanged.
+
+**Neither 12 connections nor higher throughput is guaranteed.** Small files or servers without range support may use a single connection. Where one connection already fills the link, extra TCP and TLS handshakes may slow things down. The local tests below check socket counts and file integrity, not whether HTTP/2 is the bottleneck on a particular network.
+
+### Fork-specific behavior
+
+- Foreground CLI only. The upstream TUI, background service, MCP, app management and self-updates are not exposed. See `goquark-h1 --help`.
+- Separate configuration and history under `~/.config/goquark-h1/`. Default destination: `~/Downloads/GoQuark-H1/`. The CLI rejects `--config` and ignores inherited upstream config paths. Never commit login data or download records.
+- Optional `GOQUARK_H1_TRACE=1` adds process-local connection labels, protocol, reuse, status and body byte counts. It does not sanitize other output. Do not publish raw logs.
+
+### Build and test locally (Linux, Go 1.27+)
+
+```sh
+go build -mod=readonly -trimpath -ldflags '-X main.Version=1.4.1-h1' -o goquark-h1 ./cmd/goquark
+./goquark-h1 version
+go test -count=1 -run '^(TestH1DownloadAndAPI|TestH1MultipartTLS|TestQuarkTrafficUsesSessionTransport)$' ./internal/client ./internal/download
+```
+
+The tests use a local HTTPS server and synthetic data, not a live account. The first build may fetch Go dependencies. The multipart test explicitly requests 12 workers, checks socket counts at both ends and compares the downloaded file byte for byte.
+
+---
+
+## Original upstream GoQuark v1.4.1 documentation
+
+The commands, release links, version and feature list below describe upstream, not this branch.
 
 <p align="center">
   <img src="docs/banner.png" alt="GoQuark" width="480">

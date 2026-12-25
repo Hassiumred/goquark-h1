@@ -61,6 +61,7 @@ var headerOrder = []string{
 // encodings in Accept-Encoding gets the response decoded, any other response
 // is passed through untouched.
 type browserTransport struct {
+	h1Only    bool // Download pool only. The API still negotiates both versions.
 	h1        *fhttp.Transport
 	h2        *fhttp2.Transport
 	h1Hosts   sync.Map // "host:port" of servers that selected HTTP/1.1
@@ -91,7 +92,12 @@ func NewSessionHTTP(timeout time.Duration) *http.Client {
 // pool, for callers that need a custom http.Client (cookie jar, redirect
 // policy). Environment proxies apply to both protocols.
 func NewBrowserTransport() http.RoundTripper {
+	return newBrowserTransport(false)
+}
+
+func newBrowserTransport(h1Only bool) *browserTransport {
 	t := &browserTransport{
+		h1Only:    h1Only,
 		proxy:     http.ProxyFromEnvironment,
 		tlsConfig: &utls.Config{MinVersion: utls.VersionTLS12, OmitEmptyPsk: true},
 		spare:     make(map[string][]spareConn),
@@ -166,7 +172,7 @@ func (t *browserTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 func (t *browserTransport) roundTrip(req *fhttp.Request) (*fhttp.Response, error) {
 	h1, h2 := t.pools()
-	if req.URL.Scheme != "https" {
+	if t.h1Only || req.URL.Scheme != "https" {
 		return h1.RoundTrip(req)
 	}
 	addr := hostPort(req.URL)
@@ -328,6 +334,15 @@ func (t *browserTransport) handshake(ctx context.Context, raw net.Conn, serverNa
 		raw.Close()
 		return nil, err
 	}
+	if t.h1Only {
+		// Each dial owns a fresh spec. Restrict ALPN before the handshake,
+		// including when the target is reached through a CONNECT tunnel.
+		for _, ext := range spec.Extensions {
+			if alpn, ok := ext.(*utls.ALPNExtension); ok {
+				alpn.AlpnProtocols = []string{"http/1.1"}
+			}
+		}
+	}
 	cfg := t.tlsConfig.Clone()
 	cfg.ServerName = serverName
 	conn := utls.UClient(raw, cfg, utls.HelloCustom)
@@ -431,10 +446,18 @@ func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	if fn, ok := req.Context().Value(slotNotifyKey{}).(func()); ok {
 		fn()
 	}
+	var trace *downloadTrace
+	if traceDownloads() {
+		trace = new(downloadTrace)
+		req = trace.attach(req)
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		<-t.slots
 		return nil, err
+	}
+	if trace != nil {
+		trace.observe(resp)
 	}
 	resp.Body = &slotBody{ReadCloser: resp.Body, release: func() { <-t.slots }}
 	return resp, nil

@@ -24,7 +24,6 @@ import (
 	"github.com/ButterFuture/GoQuark/internal/output"
 	"github.com/ButterFuture/GoQuark/internal/tui"
 	"github.com/ButterFuture/GoQuark/internal/update"
-	mcpserver "github.com/ButterFuture/GoQuark/mcp"
 )
 
 // Version metadata — injected at build time from VERSION file via:
@@ -39,11 +38,21 @@ var (
 )
 
 func main() {
-	// A previous update can leave its replaced image behind: Windows will not
-	// let the binary of a running process be deleted, so the old one is still
-	// on disk when that process finally exits. Clear it, and any staging file
-	// an interrupted download left, on the way in.
-	update.CleanupLeftovers()
+	// Keep the experimental CLI independent of the installed release, even
+	// when invoked from a shell set up to run the release's service.
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		fatal(errors.New("goquark-h1 requires an absolute home directory"))
+	}
+	for key, value := range map[string]string{
+		"GOQUARK_CONFIG":           filepath.Join(home, ".config", "goquark-h1", "config.json"),
+		"GOQUARK_DOWNLOAD_DIR":     filepath.Join(home, "Downloads", "GoQuark-H1"),
+		"GOQUARK_DOWNLOAD_SERVICE": "off",
+	} {
+		if err := os.Setenv(key, value); err != nil {
+			fatal(err)
+		}
+	}
 
 	if len(os.Args) < 2 {
 		usage()
@@ -51,6 +60,12 @@ func main() {
 	}
 	cmd := os.Args[1]
 	args := os.Args[2:]
+	for _, arg := range args {
+		key, _, _ := strings.Cut(arg, "=")
+		if key == "--config" || key == "-config" {
+			fatal(errors.New("goquark-h1 uses only ~/.config/goquark-h1/config.json"))
+		}
+	}
 
 	switch cmd {
 	case "help", "-h", "--help":
@@ -73,20 +88,8 @@ func main() {
 		cmdDownload(args)
 	case "downloads", "dl", "progress":
 		cmdDownloads(args)
-	case "tui":
-		cmdTUI(args)
-	case "download-service":
-		cmdDownloadService(args)
-	case "mcp":
-		if err := mcpserver.Run(Version); err != nil {
-			fatal(err)
-		}
-	case "app":
-		cmdApp(args)
-	case "update", "check-update", "upgrade":
-		cmdUpdate(args)
 	default:
-		fmt.Fprintf(os.Stderr, "unknown command: %s\n", cmd)
+		fmt.Fprintln(os.Stderr, "command unavailable in goquark-h1")
 		usage()
 		os.Exit(1)
 	}
@@ -98,63 +101,22 @@ func printVersion() {
 	} else {
 		fmt.Printf("version: %s (commit %s, built %s)\n", Version, Commit, BuildDate)
 	}
-	// passive: show whether a newer release exists
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-	defer cancel()
-	res, err := update.Check(ctx, Version, update.RepoFromEnv())
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "update check: %v\n", err)
-		return
-	}
-	if !res.UpdateAvailable {
-		fmt.Printf("update:  up to date (latest %s)\n", res.Latest)
-		fmt.Println("hint:    goquark update   # re-check / apply with --yes")
-		return
-	}
-	fmt.Printf("update:  NEW %s available (current %s)\n", res.Latest, res.Current)
-	if res.CanApply {
-		fmt.Printf("asset:   %s\n", res.AssetName)
-		fmt.Println("apply:   goquark update --yes")
-	} else {
-		fmt.Println("apply:   not available for this build/platform (self-built?)")
-		if res.ReleaseURL != "" {
-			fmt.Printf("manual:  %s\n", res.ReleaseURL)
-		}
-		fmt.Println("hint:    goquark update   # details")
-	}
+	fmt.Printf("goquark-h1 downloads: HTTP/1.1, in-process, config %s\n", config.DefaultPath())
 }
 
 func usage() {
-	fmt.Print(`GoQuark — Quark drive login & high-speed download
+	fmt.Print(`GoQuark H1 — experimental HTTP/1.1 downloads
 
-Usage:
-  goquark login [--config PATH] [--nickname NAME] [--token-only] [--wechat]
-  goquark logout [--config PATH] [--json]   # ends the session; the device is kept
-  goquark device [--config PATH] [--json]
-  goquark whoami [--config PATH] [--json]
-  goquark profile [--config PATH] [--json]  # signed UC account profile
-  goquark utoken <create|parse> <content> [--share-secret VALUE] [--config PATH]
-  goquark ls [PATH] [--config PATH] [--json]
-  goquark download <remote-path|fid> <local-path> [--config PATH]
-  goquark download <remote-path|fid> [--config PATH]   # saves to download_dir
-  goquark downloads [--watch] [--config PATH] [--json]
-  goquark update [--check] [--yes] [--allow-custom-repo] [--json]   # check / apply update from GitHub Release
-  goquark tui [--config PATH]
-  goquark app <install|remove|status> [--dir DIR] [--json]   # macOS: GoQuark.app launcher
-  goquark mcp
-  goquark version
+  goquark-h1 version
+  goquark-h1 login [--nickname NAME] [--token-only] [--wechat]
+  goquark-h1 logout | device | whoami | profile | ls [PATH]
+  goquark-h1 utoken <create|parse> <content>
+  goquark-h1 download <remote-path|fid> [local-path]
+  goquark-h1 downloads [--watch] [--json]
 
-Notes:
-  --json                 force machine-readable JSON on stdout
-  GOQUARK_OUTPUT=json    same as --json (good for agents)
-  When stdout is a pipe, whoami/device/downloads default to JSON automatically.
-  Human progress / "加载中" goes to stderr and is cleared after success.
-  downloads              list download tasks / progress (alias: dl, progress)
-  downloads --watch      refresh every second until idle (Ctrl+C to stop)
-  update                 passive: check latest Release tag; apply with --yes
-  download_dir           in ~/.config/goquark/config.json (default: ~/Downloads/GoQuark)
-
-Config default: ~/.config/goquark/config.json
+Config and history: ~/.config/goquark-h1/ (no --config override)
+Default destination: ~/Downloads/GoQuark-H1
+Downloads run in this process. GOQUARK_H1_TRACE=1 prints socket diagnostics to stderr.
 `)
 }
 
@@ -367,9 +329,6 @@ func cmdWhoami(args []string) {
 			},
 			"version": Version,
 		}
-		if urec := checkUpdateRecord(); urec != nil {
-			out["update"] = urec
-		}
 		if err := output.PrintJSON(os.Stdout, out); err != nil {
 			fatal(err)
 		}
@@ -378,7 +337,6 @@ func cmdWhoami(args []string) {
 
 	fmt.Println(output.FormatWhoami(info, cfg.Device.DeviceName, cfg.Session.LoginWay, cfg.Session.LoggedInAt))
 	fmt.Printf("版本:     %s\n", Version)
-	printUpdateHuman()
 }
 
 // checkUpdateRecord returns a map for JSON info pages (nil if check failed hard).
@@ -549,7 +507,7 @@ func cmdDownload(args []string) {
 	go func() {
 		<-intr
 		mgr.PauseID(taskID)
-		fmt.Fprintln(os.Stderr, "\n已暂停，可在 goquark tui 的下载中心继续")
+		fmt.Fprintln(os.Stderr, "\n已暂停，请使用相同的 goquark-h1 下载命令续传")
 		os.Exit(130)
 	}()
 	start := time.Now()

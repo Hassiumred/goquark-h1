@@ -1,5 +1,10 @@
 # Ignore build artifacts and secrets
 /goquark
+/goquark-h1
+downloads.db
+downloads.db-*
+downloads.json
+*.gqparts
 *.exe
 *.test
 qrcode.png

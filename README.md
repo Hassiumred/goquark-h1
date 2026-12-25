@@ -1,6 +1,38 @@
-# GoQuark
+# GoQuark H1
 
 [English](README.en.md) · 中文
+
+**非官方实验分支** · Hassiumred 于 2026-12-25 基于 [ButterFuture/GoQuark v1.4.1](https://github.com/ButterFuture/GoQuark/tree/4f0ca9b5627e9d96390b59fbbc905454076407f7) 修改，沿用 [AGPL-3.0](LICENSE)。原作版权及第三方许可声明保留。未获夸克官方背书，不提供担保。使用前请确认已获得必要授权并遵守平台条款；参见[免责声明](docs/DISCLAIMER.md)。
+
+## 为什么只改下载连接？
+
+**同时下载 12 个分片，不等于有 12 条 TCP 连接在传数据。** 上游的 `concurrency` 控制同时处理的分片数。协商到 HTTP/2 时，同一服务器上的多个请求可以共用一条 TCP 连接。这样能减少握手开销，但如果这条连接丢包，等待重传时多个分片都可能受影响。此时只增加分片数，未必能提高总速度。
+
+这个分支想验证：在往返延迟较高、单条连接难以用足可用带宽的网络上，保持分片数不变，让同时传输的分片走不同的连接，结果会怎样？因此只让文件下载使用 HTTP/1.1。在这里使用的客户端实现中，一条连接一次处理一个请求，传完后可以继续用于下一个分片。登录与 API 仍按上游方式协商协议。HTTPS 证书校验、会员判断、分片调度和全进程最多 12 个在途下载请求的限制不变。
+
+**这不是固定开启 12 条连接，也不保证提速。** 小文件或不支持分段的服务器可能只用一条连接。如果单连接已能用足带宽，额外的 TCP 和 TLS 握手反而可能拖慢下载。下面的本地测试验证连接数和文件完整性，不证明 HTTP/2 是特定网络的瓶颈。
+
+### 与上游的区别
+
+- `h1` 分支仅提供前台命令行。未开放上游的交互界面、后台服务、MCP、应用管理或自更新命令。以 `goquark-h1 --help` 为准。
+- 独立配置及历史目录 `~/.config/goquark-h1/`，默认下载目录 `~/Downloads/GoQuark-H1/`。不接受 `--config`，不会沿用上游的配置路径环境变量。请勿提交登录数据和下载记录。
+- 可选 `GOQUARK_H1_TRACE=1` 仅为下载增加诊断：进程内连接编号、协议、复用状态、响应码与读取字节数。此开关不对应用的其他输出脱敏，请勿直接公开日志。
+
+### 从源码构建和本机验证（Linux，Go 1.27+）
+
+```sh
+go build -mod=readonly -trimpath -ldflags '-X main.Version=1.4.1-h1' -o goquark-h1 ./cmd/goquark
+./goquark-h1 version
+go test -count=1 -run '^(TestH1DownloadAndAPI|TestH1MultipartTLS|TestQuarkTrafficUsesSessionTransport)$' ./internal/client ./internal/download
+```
+
+测试使用本地 HTTPS 服务与合成数据，无需真实账号。首次构建可能需要获取 Go 依赖。分片测试显式使用 12 路并发，对照客户端与服务端的连接计数，并逐字节核对文件。
+
+---
+
+## 上游 GoQuark v1.4.1 原始说明
+
+以下为上游文档，原版命令、下载链接、版本号及功能列表不代表本实验分支。
 
 <p align="center">
   <img src="docs/banner.png" alt="GoQuark" width="480">
